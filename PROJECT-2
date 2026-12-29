@@ -10,20 +10,27 @@ from webdriver_manager.chrome import ChromeDriverManager
 from webdriver_manager.firefox import GeckoDriverManager
 from webdriver_manager.microsoft import EdgeChromiumDriverManager
 
+# Initialize centralized logger for OrangeHRM test execution
 logger = logging.getLogger("OrangeHRM")
 
 
 def pytest_addoption(parser):
+    """Registers a custom CLI option (--browser) to support cross-browser execution."""
     parser.addoption("--browser", action="store", default="chrome", help="chrome, firefox, or edge")
 
 
 @pytest.fixture(scope="class")
 def setup(request):
+    """
+    Class-scoped Pytest fixture that initializes the chosen WebDriver, maximizes the
+    browser window, attaches driver/logger instances to the test class, and quits afterward.
+    """
     browser_name = request.config.getoption("--browser").lower()
     driver = None
 
     logger.info(f"Setting up operational environment configuration for: {browser_name.upper()}")
 
+    # Instantiate the requested browser driver automatically via WebDriverManager
     if browser_name == "chrome":
         options = webdriver.ChromeOptions()
         options.add_argument("--start-maximized")
@@ -39,11 +46,14 @@ def setup(request):
     else:
         raise ValueError(f"Browser profile configuration parameter: '{browser_name}' not supported.")
 
+    # Bind WebDriver and logger to the test class context
     request.cls.driver = driver
     request.cls.logger = logger
 
+    # Hand over control to execute the test suite
     yield driver
 
+    # Teardown: Gracefully close the browser session once all tests in the class complete
     if driver:
         logger.info("Tearing down Active Web Browser instances safely.")
         driver.quit()
@@ -51,6 +61,10 @@ def setup(request):
 
 @pytest.hookimpl(tryfirst=True, hookwrapper=True)
 def pytest_runtest_makereport(item, call):
+    """
+    Pytest hook that intercepts test results and saves a timestamped screenshot
+    automatically whenever a test fails during its execution ('call') phase.
+    """
     outcome = yield
     rep = outcome.get_result()
     if rep.when == "call" and rep.failed:
@@ -70,20 +84,27 @@ from selenium.common.exceptions import TimeoutException, NoSuchElementException,
 
 
 class BasePage:
+    """
+    Base Page Object providing reusable, explicit-wait-backed wrappers for
+    standard Selenium WebDriver interactions and exception logging.
+    """
 
     def __init__(self, driver):
         self.driver = driver
-        self.wait = WebDriverWait(driver, 15)
+        self.wait = WebDriverWait(driver, 15)  # 15-second explicit wait for dynamic SPA rendering
         self.logger = logging.getLogger("OrangeHRM.Page")
 
     def open_url(self, url):
+        """Navigates the browser to the target URL."""
         self.logger.info(f"Opening routing path endpoint: {url}")
         self.driver.get(url)
 
     def get_current_url(self):
+        """Returns the current active browser URL."""
         return self.driver.current_url
 
     def find_element(self, locator):
+        """Waits until an element is visible on the page and returns the WebElement."""
         try:
             return self.wait.until(EC.visibility_of_element_located(locator))
         except TimeoutException:
@@ -91,6 +112,7 @@ class BasePage:
             raise NoSuchElementException(f"Element locator targeted by {locator} broke synchronization bounds.")
 
     def click_element(self, locator):
+        """Waits until an element is clickable and performs a click action."""
         try:
             element = self.wait.until(EC.element_to_be_clickable(locator))
             element.click()
@@ -99,15 +121,18 @@ class BasePage:
             raise
 
     def enter_text(self, locator, text):
+        """Clears an input field and enters the specified text string."""
         element = self.find_element(locator)
         element.clear()
         element.send_keys(text)
 
     def is_element_displayed(self, locator):
+        """Checks if an element becomes visible within the wait timeout; returns True/False."""
         try:
             return self.wait.until(EC.visibility_of_element_located(locator)).is_displayed()
         except TimeoutException:
             return False
+
 
 
 from selenium.webdriver.common.by import By
@@ -115,37 +140,45 @@ from pages.base_page import BasePage
 
 
 class LoginPage(BasePage):
+    """Page Object handling OrangeHRM authentication and Forgot Password workflows."""
 
+    # Login screen locators
     USERNAME_FIELD = (By.NAME, "username")
     PASSWORD_FIELD = (By.NAME, "password")
     LOGIN_BUTTON = (By.XPATH, "//button[@type='submit']")
     ERROR_MESSAGE = (By.XPATH, "//p[contains(@class, 'oxd-alert-content-text')]")
     FORGOT_PASSWORD_LINK = (By.XPATH, "//p[contains(@class, 'login-forgot-header')]")
 
-    # Forgot password layout selectors
+    # Forgot Password screen locators
     RESET_USERNAME_FIELD = (By.NAME, "username")
     RESET_PASSWORD_BUTTON = (By.XPATH, "//button[@type='submit']")
     RESET_CONFIRM_MSG = (By.XPATH, "//h6[contains(@class, 'forgot-password-title')]")
 
     def login(self, username, password):
+        """Populates username and password fields and clicks the Login button."""
         self.enter_text(self.USERNAME_FIELD, username)
         self.enter_text(self.PASSWORD_FIELD, password)
         self.click_element(self.LOGIN_BUTTON)
 
     def verify_fields_visible(self):
+        """Verifies that both username and password input fields are rendered."""
         return self.is_element_displayed(self.USERNAME_FIELD) and self.is_element_displayed(self.PASSWORD_FIELD)
 
     def get_error_message(self):
+        """Retrieves the text of the invalid credentials alert banner."""
         return self.find_element(self.ERROR_MESSAGE).text
 
     def click_forgot_password(self):
+        """Clicks the 'Forgot your password?' link on the login screen."""
         self.click_element(self.FORGOT_PASSWORD_LINK)
 
     def submit_password_reset(self, username):
+        """Submits a password reset request for the specified username."""
         self.enter_text(self.RESET_USERNAME_FIELD, username)
         self.click_element(self.RESET_PASSWORD_BUTTON)
 
     def is_reset_confirmation_displayed(self):
+        """Checks whether the password reset confirmation heading appears."""
         return self.is_element_displayed(self.RESET_CONFIRM_MSG)
 
 
@@ -154,21 +187,27 @@ from pages.base_page import BasePage
 
 
 class DashboardPage(BasePage):
+    """Page Object representing the shared sidebar menu and top-right user profile controls."""
 
+    # Header user profile locators
     USER_DROPDOWN = (By.CLASS_NAME, "oxd-userdropdown-tab")
     LOGOUT_LINK = (By.XPATH, "//a[text()='Logout']")
 
     def get_menu_locator(self, menu_name):
+        """Dynamically constructs an XPath locator for any left-sidebar menu item by name."""
         return (By.XPATH, f"//a[contains(@class, 'oxd-main-menu-item') and .//span[text()='{menu_name}']]")
 
     def verify_menu_item(self, menu_name):
+        """Returns True if the requested sidebar menu item is visible."""
         locator = self.get_menu_locator(menu_name)
         return self.is_element_displayed(locator)
 
     def click_menu_item(self, menu_name):
+        """Clicks a sidebar menu item to navigate to that module."""
         self.click_element(self.get_menu_locator(menu_name))
 
     def logout(self):
+        """Opens the user profile dropdown and clicks Logout to end the session."""
         self.click_element(self.USER_DROPDOWN)
         self.click_element(self.LOGOUT_LINK)
 
@@ -179,7 +218,9 @@ from pages.base_page import BasePage
 
 
 class AdminPage(BasePage):
+    """Page Object handling system user creation and search operations in the Admin module."""
 
+    # Add User form locators
     ADD_BUTTON = (By.XPATH, "//button[contains(., 'Add')]")
     USER_ROLE_DROPDOWN = (By.XPATH, "(//div[@class='oxd-select-text oxd-select-text--active'])[1]")
     USER_ROLE_OPTION = (By.XPATH, "//div[@role='option']/span[text()='ESS']")
@@ -193,30 +234,36 @@ class AdminPage(BasePage):
     CONFIRM_PASSWORD_INPUT = (By.XPATH, "(//input[@type='password'])[2]")
     SAVE_BUTTON = (By.XPATH, "//button[@type='submit']")
 
+    # System Users search locators
     SEARCH_USERNAME_FIELD = (By.XPATH, "(//input[@class='oxd-input oxd-input--active'])[2]")
     SEARCH_SUBMIT_BUTTON = (By.XPATH, "//button[@type='submit']")
     RECORD_FOUND_CELL = (By.XPATH, "//div[@class='oxd-table-card']/div[@role='row']")
 
     def add_user(self, emp_hint, username, password):
+        """Creates a new ESS system user linked to an existing employee autocomplete match."""
         self.click_element(self.ADD_BUTTON)
+
+        # Select User Role (ESS) and Status (Enabled)
         self.click_element(self.USER_ROLE_DROPDOWN)
         self.click_element(self.USER_ROLE_OPTION)
         self.click_element(self.STATUS_DROPDOWN)
         self.click_element(self.STATUS_OPTION)
 
+        # Type employee hint and wait for AJAX autocomplete suggestions to load
         self.enter_text(self.EMPLOYEE_NAME_INPUT, emp_hint)
-        # Allow input to populate options via application background framework routines safely
         time.sleep(2.5)
         self.click_element(self.EMPLOYEE_SUGGESTION)
 
+        # Fill new account credentials and save
         self.enter_text(self.USERNAME_INPUT, username)
         self.enter_text(self.PASSWORD_INPUT, password)
         self.enter_text(self.CONFIRM_PASSWORD_INPUT, password)
         time.sleep(1.0)
         self.click_element(self.SAVE_BUTTON)
-        time.sleep(4.0)  # Allocation buffer interval for persistence layer execution operations
+        time.sleep(4.0)  # Wait for backend persistence and redirect back to user list
 
     def search_for_user(self, username):
+        """Searches for a system user by username and checks if a matching row is returned."""
         self.enter_text(self.SEARCH_USERNAME_FIELD, username)
         self.click_element(self.SEARCH_SUBMIT_BUTTON)
         return self.is_element_displayed(self.RECORD_FOUND_CELL)
@@ -227,11 +274,14 @@ from pages.base_page import BasePage
 
 
 class MyInfoPage(BasePage):
+    """Page Object validating profile sub-navigation tabs inside the My Info module."""
 
     def get_submenu_locator(self, name):
+        """Dynamically builds an XPath locator for a My Info tab by its visible text."""
         return (By.XPATH, f"//div[@class='orangehrm-tabs-wrapper']//a[text()='{name}']")
 
     def verify_submenu_clickable(self, name):
+        """Verifies that the given My Info sub-menu tab is visible on the page."""
         locator = self.get_submenu_locator(name)
         return self.is_element_displayed(locator)
 
@@ -242,7 +292,9 @@ from pages.base_page import BasePage
 
 
 class LeavePage(BasePage):
+    """Page Object automating leave assignment workflows in the Leave module."""
 
+    # Assign Leave form locators
     ASSIGN_LEAVE_TAB = (By.XPATH, "//a[text()='Assign Leave']")
     EMPLOYEE_NAME_FIELD = (By.XPATH, "//input[@placeholder='Type for hints...']")
     EMPLOYEE_SELECT_OPTION = (By.XPATH, "//div[@role='option']/span")
@@ -254,14 +306,19 @@ class LeavePage(BasePage):
     SUCCESS_POPUP = (By.XPATH, "//div[contains(@class, 'oxd-toast--success')]")
 
     def assign_employee_leave(self, name_hint):
+        """Selects an employee and leave type, submits the assignment, and checks for a success toast."""
         self.click_element(self.ASSIGN_LEAVE_TAB)
+
+        # Enter employee name hint and select the first autocomplete result
         self.enter_text(self.EMPLOYEE_NAME_FIELD, name_hint)
         time.sleep(2.0)
         self.click_element(self.EMPLOYEE_SELECT_OPTION)
 
+        # Pick the first available Leave Type from the dropdown
         self.click_element(self.LEAVE_TYPE_DROPDOWN)
         self.click_element(self.LEAVE_TYPE_OPTION)
 
+        # Submit leave assignment and verify the confirmation toast appears
         self.click_element(self.ASSIGN_BUTTON)
         return self.is_element_displayed(self.SUCCESS_POPUP)
 
@@ -272,7 +329,9 @@ from pages.base_page import BasePage
 
 
 class ClaimPage(BasePage):
+    """Page Object handling expense claim submission and history validation."""
 
+    # Submit Claim form locators
     SUBMIT_CLAIM_TAB = (By.XPATH, "//a[text()='Submit Claim']")
     EVENT_DROPDOWN = (By.XPATH, "(//div[@class='oxd-select-text oxd-select-text--active'])[1]")
     EVENT_SELECT = (By.XPATH, "//div[@role='option'][2]")
@@ -281,9 +340,11 @@ class ClaimPage(BasePage):
     REMARKS_TEXTAREA = (By.XPATH, "//textarea")
     SUBMIT_BUTTON = (By.XPATH, "//button[@type='submit']")
 
+    # Claim records table locator
     HISTORY_TABLE = (By.CLASS_NAME, "oxd-table-body")
 
     def initiate_expense_claim(self, remarks):
+        """Navigates to Submit Claim, selects an event, enters remarks, and submits the claim."""
         self.click_element(self.SUBMIT_CLAIM_TAB)
         self.click_element(self.EVENT_DROPDOWN)
         self.click_element(self.EVENT_SELECT)
@@ -293,6 +354,7 @@ class ClaimPage(BasePage):
         time.sleep(2.0)
 
     def is_claim_submitted_in_history(self):
+        """Verifies that the claim history/details table is displayed after submission."""
         return self.is_element_displayed(self.HISTORY_TABLE)
 
 
@@ -308,7 +370,7 @@ from pages.claim_page import ClaimPage
 
 
 def get_csv_login_data():
-    """Helper method executing programmatic context reading operations over CSV payloads."""
+    """Reads test credentials and expected outcomes from data/login_data.csv for parameterization."""
     path = os.path.join(os.path.dirname(__file__), "../data/login_data.csv")
     dataset = []
     with open(path, str('r')) as f:
@@ -320,9 +382,11 @@ def get_csv_login_data():
 
 @pytest.mark.usefixtures("setup")
 class TestOrangeHRMSuite:
+    """Comprehensive 10-case automated test suite for OrangeHRM."""
 
     @pytest.fixture(autouse=True)
     def initialize_page_objects(self):
+        """Initializes all Page Object instances and sets the base URL before each test."""
         self.login_page = LoginPage(self.driver)
         self.dashboard_page = DashboardPage(self.driver)
         self.admin_page = AdminPage(self.driver)
@@ -333,6 +397,7 @@ class TestOrangeHRMSuite:
 
     @pytest.mark.parametrize("user, pwd, expectation", get_csv_login_data())
     def test_case_01_data_driven_login(self, user, pwd, expectation):
+        """TC-01: Data-driven login validation across valid and invalid CSV credential sets."""
         self.logger.info(f"Test Case 1: Running Login iteration profiles -> User: {user}, Context: {expectation}")
         self.login_page.open_url(self.base_url)
         self.login_page.login(user, pwd)
@@ -345,16 +410,19 @@ class TestOrangeHRMSuite:
                 LoginPage.ERROR_MESSAGE), "Expected authentication failure banner text omitted."
 
     def test_case_02_url_accessibility(self):
+        """TC-02: Verify the OrangeHRM demo URL loads properly."""
         self.logger.info("Test Case 2: Checking accessibility routes.")
         self.login_page.open_url(self.base_url)
         assert "orangehrmlive" in self.login_page.get_current_url(), "Core endpoint navigation route broke synchronization down."
 
     def test_case_03_fields_visibility(self):
+        """TC-03: Verify username and password input fields are displayed on the login page."""
         self.logger.info("Test Case 3: Validating active input states on landing interface.")
         self.login_page.open_url(self.base_url)
         assert self.login_page.verify_fields_visible(), "Core authentication input hooks are missing from DOM layout structure."
 
     def test_case_04_menu_items_functional_check(self):
+        """TC-04: Verify all primary left-sidebar navigation modules are visible post-login."""
         self.logger.info("Test Case 4: Verifying cross-functional capabilities inside system navigation bar headers.")
         self.login_page.open_url(self.base_url)
         self.login_page.login("Admin", "admin123")
@@ -366,21 +434,23 @@ class TestOrangeHRMSuite:
         self.dashboard_page.logout()
 
     def test_case_05_create_and_validate_new_user(self):
+        """TC-05: Create a new ESS user in Admin and verify login using the new credentials."""
         self.logger.info("Test Case 5: Orchestrating profile records instantiation routines.")
         self.login_page.open_url(self.base_url)
         self.login_page.login("Admin", "admin123")
         self.dashboard_page.click_menu_item("Admin")
 
-        # Deploy context configurations mapping standard test user criteria
+        # Create the new user account as Admin, then log out
         self.admin_page.add_user("m", "AutomatedTesterSuiteX1", "SecureAccessPass123!")
         self.dashboard_page.logout()
 
-        # Validate authentication performance targeting newly configured profiles
+        # Log in using the newly created user credentials
         self.login_page.login("AutomatedTesterSuiteX1", "SecureAccessPass123!")
         assert "dashboard" in self.driver.current_url.lower(), "Newly provisioned test profile failed to pass authorization layers."
         self.dashboard_page.logout()
 
     def test_case_06_admin_search_verification(self):
+        """TC-06: Search for the newly created user in Admin -> System Users and verify presence."""
         self.logger.info("Test Case 6: Searching generated context models inside structural tracking directories.")
         self.login_page.open_url(self.base_url)
         self.login_page.login("Admin", "admin123")
@@ -391,6 +461,7 @@ class TestOrangeHRMSuite:
         self.dashboard_page.logout()
 
     def test_case_07_forgot_password_verification(self):
+        """TC-07: Verify the 'Forgot your password?' link and password reset submission flow."""
         self.logger.info(
             "Test Case 7: Validating programmatic logic path patterns inside Forgot Password recovery maps.")
         self.login_page.open_url(self.base_url)
@@ -399,6 +470,7 @@ class TestOrangeHRMSuite:
         assert self.login_page.is_reset_confirmation_displayed(), "Password reset verification tracking indicators missing."
 
     def test_case_08_my_info_sections_check(self):
+        """TC-08: Verify core personal profile tabs are displayed inside My Info."""
         self.logger.info("Test Case 8: Tracking access routes across core personal profile layouts.")
         self.login_page.open_url(self.base_url)
         self.login_page.login("Admin", "admin123")
@@ -411,6 +483,7 @@ class TestOrangeHRMSuite:
         self.dashboard_page.logout()
 
     def test_case_09_assign_leave_transaction(self):
+        """TC-09: Verify assigning leave to an employee triggers a success confirmation."""
         self.logger.info("Test Case 9: Confirming system action capabilities for employee time-off allocations.")
         self.login_page.open_url(self.base_url)
         self.login_page.login("Admin", "admin123")
@@ -421,6 +494,7 @@ class TestOrangeHRMSuite:
         self.dashboard_page.logout()
 
     def test_case_10_initiate_claim_request(self):
+        """TC-10: Verify initiating an expense claim request and checking its history table."""
         self.logger.info(
             "Test Case 10: Launching programmatic asset verification routines targeting corporate expense reports.")
         self.login_page.open_url(self.base_url)
@@ -430,6 +504,3 @@ class TestOrangeHRMSuite:
         self.claim_page.initiate_expense_claim("Automation Testing Execution Reimbursement Framework Payload")
         assert self.claim_page.is_claim_submitted_in_history(), "The generated claim validation asset was omitted from database logging files tracking lists."
         self.dashboard_page.logout()
-
-
-

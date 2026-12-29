@@ -1,67 +1,134 @@
+import logging
+from selenium.webdriver.support.ui import WebDriverWait
+from selenium.webdriver.support import expected_conditions as EC
+from selenium.common.exceptions import TimeoutException
+
+
+class BasePage:
+    """
+    Parent class inherited by all Page Objects.
+    Encapsulates common Selenium WebDriver interactions with explicit waits and logging.
+    """
+
+    def __init__(self, driver, timeout=15):
+        self.driver = driver
+        self.wait = WebDriverWait(driver, timeout)  # Default explicit wait for element synchronization
+        self.logger = logging.getLogger(self.__class__.__name__)
+
+    def open_url(self, url):
+        """Navigates the active browser session to the specified URL."""
+        self.logger.info("Navigating to %s", url)
+        self.driver.get(url)
+
+    def find_element(self, locator):
+        """Waits until a single element is visible in the DOM and returns it."""
+        try:
+            return self.wait.until(EC.visibility_of_element_located(locator))
+        except TimeoutException as exc:
+            raise AssertionError(f"Element not visible: {locator}") from exc
+
+    def find_elements(self, locator):
+        """Waits for all matching elements to become visible; returns an empty list on timeout."""
+        try:
+            return self.wait.until(EC.visibility_of_all_elements_located(locator))
+        except TimeoutException:
+            return []
+
+    def click_element(self, locator):
+        """Waits until an element is clickable and triggers a click event."""
+        try:
+            self.wait.until(EC.element_to_be_clickable(locator)).click()
+        except TimeoutException as exc:
+            raise AssertionError(f"Element not clickable: {locator}") from exc
+
+    def enter_text(self, locator, text):
+        """Clears an input field and types the provided text string."""
+        element = self.find_element(locator)
+        element.clear()
+        element.send_keys(text)
+
+    def is_element_displayed(self, locator):
+        """Safely checks whether an element is displayed within the timeout; returns a boolean."""
+        try:
+            return self.wait.until(EC.visibility_of_element_located(locator)).is_displayed()
+        except TimeoutException:
+            return False
+
+
 from selenium.webdriver.common.by import By
 from pages.base_page import BasePage
 
 
 class LoginPage(BasePage):
-    """Page object encapsulating SauceDemo login page behavior."""
+    """Page object encapsulating SauceDemo login page behavior and error validation."""
 
+    # Element Locators
     USERNAME = (By.ID, "user-name")
     PASSWORD = (By.ID, "password")
     LOGIN_BUTTON = (By.ID, "login-button")
     ERROR_MESSAGE = (By.CSS_SELECTOR, "[data-test='error']")
 
     def login(self, username, password):
+        """Enters user credentials and submits the login form."""
         self.enter_text(self.USERNAME, username)
         self.enter_text(self.PASSWORD, password)
         self.click_element(self.LOGIN_BUTTON)
 
     def get_error_message(self):
+        """Returns the login error banner text if visible, or an empty string otherwise."""
         return self.get_text_safe(self.ERROR_MESSAGE)
 
     def get_text_safe(self, locator):
+        """Helper method that safely extracts element text only when the element is displayed."""
         if self.is_element_displayed(locator):
             return self.find_element(locator).text
         return ""
 
 
-
 import random
-
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import Select
 from pages.base_page import BasePage
 
 
 class InventoryPage(BasePage):
-    """Page object for the product inventory/catalog."""
+    """Page object for the product inventory catalog, sorting, cart badge, and sidebar menu."""
 
+    # Header & Cart Locators
     PAGE_TITLE = (By.CLASS_NAME, "title")
     CART_ICON = (By.CLASS_NAME, "shopping_cart_link")
     CART_BADGE = (By.CLASS_NAME, "shopping_cart_badge")
+
+    # Product Card & Sorting Locators
     INVENTORY_ITEMS = (By.CLASS_NAME, "inventory_item")
     ITEM_NAME = (By.CLASS_NAME, "inventory_item_name")
     ITEM_PRICE = (By.CLASS_NAME, "inventory_item_price")
-    ADD_BUTTON = (By.XPATH, ".//button[contains(@class, 'btn_inventory')]")
+    ADD_BUTTON = (By.XPATH, ".//button[contains(@class, 'btn_inventory')]")  # Relative to product card
     SORT_DROPDOWN = (By.CLASS_NAME, "product_sort_container")
+
+    # Hamburger Sidebar Menu Locators
     MENU_BUTTON = (By.ID, "react-burger-menu-btn")
     LOGOUT_LINK = (By.ID, "logout_sidebar_link")
     RESET_LINK = (By.ID, "reset_sidebar_link")
     MENU_CLOSE = (By.ID, "react-burger-cross-btn")
 
     def is_inventory_page(self):
+        """Verifies the user has landed on the Products catalog page."""
         return self.is_element_displayed(self.PAGE_TITLE) and \
             self.find_element(self.PAGE_TITLE).text == "Products"
 
     def is_cart_icon_visible(self):
+        """Checks whether the top-right shopping cart icon is visible."""
         return self.is_element_displayed(self.CART_ICON)
 
     def get_cart_badge_count(self):
+        """Returns the integer item count shown on the cart badge, or 0 if no badge is present."""
         if self.is_element_displayed(self.CART_BADGE):
             return int(self.find_element(self.CART_BADGE).text)
         return 0
 
     def get_all_products(self):
-        """Return product records with names and numeric prices."""
+        """Scrapes all displayed product cards and returns a list of dicts (name, price, element)."""
         records = []
         for item in self.find_elements(self.INVENTORY_ITEMS):
             name = item.find_element(*self.ITEM_NAME).text
@@ -74,6 +141,7 @@ class InventoryPage(BasePage):
         return records
 
     def select_random_products(self, quantity=4):
+        """Randomly samples a specified number of distinct products from the catalog."""
         products = self.get_all_products()
         if quantity > len(products):
             raise ValueError(
@@ -87,66 +155,106 @@ class InventoryPage(BasePage):
         return selected
 
     def add_products_to_cart(self, selected_products):
-        """Add selected product cards using their scoped Add to cart button."""
+        """Clicks the scoped 'Add to cart' button inside each selected product card."""
         for product in selected_products:
             product["element"].find_element(*self.ADD_BUTTON).click()
 
     def go_to_cart(self):
+        """Clicks the shopping cart icon to navigate to the Cart page."""
         self.click_element(self.CART_ICON)
 
     def sort_products_by(self, visible_text):
+        """Selects a sorting option from the catalog dropdown by its visible label."""
         Select(self.find_element(self.SORT_DROPDOWN)).select_by_visible_text(
             visible_text
         )
 
     def get_all_product_names(self):
+        """Returns an ordered list of all product titles currently displayed."""
         return [item.text for item in self.find_elements(self.ITEM_NAME)]
 
     def get_all_product_prices(self):
+        """Returns an ordered list of all product prices as floats."""
         return [
             float(item.text.replace("$", ""))
             for item in self.find_elements(self.ITEM_PRICE)
         ]
 
     def open_sidebar_menu(self):
+        """Clicks the hamburger icon to slide open the left navigation drawer."""
         self.click_element(self.MENU_BUTTON)
 
     def logout(self):
+        """Opens the sidebar menu and clicks Logout to end the user session."""
         self.open_sidebar_menu()
         self.click_element(self.LOGOUT_LINK)
 
     def reset_app_state(self):
+        """Opens the sidebar menu, clicks 'Reset App State' to clear cart data, and closes the drawer."""
         self.open_sidebar_menu()
         self.click_element(self.RESET_LINK)
         self.click_element(self.MENU_CLOSE)
 
 
+from selenium.webdriver.common.by import By
+from pages.base_page import BasePage
+
+
+class CartPage(BasePage):
+    """Page object for validating cart line items and initiating checkout."""
+
+    # Element Locators
+    CART_ITEMS = (By.CLASS_NAME, "cart_item")
+    ITEM_NAME = (By.CLASS_NAME, "inventory_item_name")
+    ITEM_PRICE = (By.CLASS_NAME, "inventory_item_price")
+    CHECKOUT_BUTTON = (By.ID, "checkout")
+
+    def get_cart_items_details(self):
+        """Extracts and returns a list of dicts containing name and float price for every item in the cart."""
+        details = []
+        for item in self.find_elements(self.CART_ITEMS):
+            name = item.find_element(*self.ITEM_NAME).text
+            price = float(
+                item.find_element(*self.ITEM_PRICE).text.replace("$", "")
+            )
+            details.append({"name": name, "price": price})
+        return details
+
+    def proceed_to_checkout(self):
+        """Clicks the Checkout button to advance to the shipping information step."""
+        self.click_element(self.CHECKOUT_BUTTON)
+
+
 import os
 from datetime import datetime
-
 from selenium.webdriver.common.by import By
 from pages.base_page import BasePage
 
 
 class CheckoutPage(BasePage):
-    """Page object for checkout information, summary, and confirmation."""
+    """Page object handling checkout shipping details, order overview, screenshot capture, and completion."""
 
+    # Step 1: Shipping Information Locators
     FIRST_NAME = (By.ID, "first-name")
     LAST_NAME = (By.ID, "last-name")
     POSTAL_CODE = (By.ID, "postal-code")
     CONTINUE_BUTTON = (By.ID, "continue")
+
+    # Step 2: Order Overview & Completion Locators
     SUMMARY_ITEMS = (By.CLASS_NAME, "cart_item")
     SUMMARY_TOTAL = (By.CLASS_NAME, "summary_total_label")
     FINISH_BUTTON = (By.ID, "finish")
     COMPLETE_HEADER = (By.CLASS_NAME, "complete-header")
 
     def fill_shipping_details(self, first_name, last_name, postal_code):
+        """Populates customer shipping details and clicks Continue to reach the order summary."""
         self.enter_text(self.FIRST_NAME, first_name)
         self.enter_text(self.LAST_NAME, last_name)
         self.enter_text(self.POSTAL_CODE, postal_code)
         self.click_element(self.CONTINUE_BUTTON)
 
     def get_summary_items(self):
+        """Retrieves item names and float prices listed on the Checkout Overview screen."""
         details = []
         for item in self.find_elements(self.SUMMARY_ITEMS):
             name = item.find_element(
@@ -161,6 +269,7 @@ class CheckoutPage(BasePage):
         return details
 
     def capture_order_summary_screenshot(self, test_name):
+        """Saves a timestamped PNG screenshot of the order summary page to the screenshots directory."""
         os.makedirs("screenshots", exist_ok=True)
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         filepath = os.path.join(
@@ -171,88 +280,9 @@ class CheckoutPage(BasePage):
         return filepath
 
     def finalize_order(self):
+        """Clicks the Finish button to complete the purchase."""
         self.click_element(self.FINISH_BUTTON)
 
     def get_confirmation_message(self):
+        """Returns the order completion confirmation header text."""
         return self.find_element(self.COMPLETE_HEADER).text
-
-
-
-import logging
-
-from selenium.webdriver.support.ui import WebDriverWait
-from selenium.webdriver.support import expected_conditions as EC
-from selenium.common.exceptions import TimeoutException
-
-
-class BasePage:
-    """Common Selenium interactions inherited by all page objects."""
-
-    def __init__(self, driver, timeout=15):
-        self.driver = driver
-        self.wait = WebDriverWait(driver, timeout)
-        self.logger = logging.getLogger(self.__class__.__name__)
-
-    def open_url(self, url):
-        self.logger.info("Navigating to %s", url)
-        self.driver.get(url)
-
-    def find_element(self, locator):
-        try:
-            return self.wait.until(EC.visibility_of_element_located(locator))
-        except TimeoutException as exc:
-            raise AssertionError(f"Element not visible: {locator}") from exc
-
-    def find_elements(self, locator):
-        try:
-            return self.wait.until(EC.visibility_of_all_elements_located(locator))
-        except TimeoutException:
-            return []
-
-    def click_element(self, locator):
-        try:
-            self.wait.until(EC.element_to_be_clickable(locator)).click()
-        except TimeoutException as exc:
-            raise AssertionError(f"Element not clickable: {locator}") from exc
-
-    def enter_text(self, locator, text):
-        element = self.find_element(locator)
-        element.clear()
-        element.send_keys(text)
-
-    def is_element_displayed(self, locator):
-        try:
-            return self.wait.until(EC.visibility_of_element_located(locator)).is_displayed()
-        except TimeoutException:
-            return False
-
-
-
-
-from selenium.webdriver.common.by import By
-from pages.base_page import BasePage
-
-
-class CartPage(BasePage):
-    """Page object for cart contents and checkout entry."""
-
-    CART_ITEMS = (By.CLASS_NAME, "cart_item")
-    ITEM_NAME = (By.CLASS_NAME, "inventory_item_name")
-    ITEM_PRICE = (By.CLASS_NAME, "inventory_item_price")
-    CHECKOUT_BUTTON = (By.ID, "checkout")
-
-    def get_cart_items_details(self):
-        details = []
-        for item in self.find_elements(self.CART_ITEMS):
-            name = item.find_element(*self.ITEM_NAME).text
-            price = float(
-                item.find_element(*self.ITEM_PRICE).text.replace("$", "")
-            )
-            details.append({"name": name, "price": price})
-        return details
-
-    def proceed_to_checkout(self):
-        self.click_element(self.CHECKOUT_BUTTON)
-
-
-

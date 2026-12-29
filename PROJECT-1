@@ -10,23 +10,34 @@ from webdriver_manager.chrome import ChromeDriverManager
 from webdriver_manager.firefox import GeckoDriverManager
 from webdriver_manager.microsoft import EdgeChromiumDriverManager
 
+# Configure a centralized logger to track test execution steps and errors
 logger = logging.getLogger("GUVI_Automation")
 logger.setLevel(logging.INFO)
 
 
 def pytest_addoption(parser):
-    parser.addoption("--browser", action="store", default="chrome", help="Browser options: chrome, firefox, edge")
+    """Registers a custom CLI flag (--browser) to allow cross-browser test execution."""
+    parser.addoption(
+        "--browser",
+        action="store",
+        default="chrome",
+        help="Browser options: chrome, firefox, edge"
+    )
 
 
 @pytest.fixture(scope="class")
 def setup(request):
-    """Initializes the chosen WebDriver, configures windows."""
+    """
+    Class-scoped Pytest fixture that initializes the requested WebDriver,
+    attaches the driver and logger to the test class, and closes the browser afterward.
+    """
     browser_name = request.config.getoption("--browser").lower()
     driver = None
 
     logger.info(f"Initializing WebDriver execution profile for browser: {browser_name.upper()}")
 
     try:
+        # Instantiate the appropriate browser driver using WebDriverManager
         if browser_name == "chrome":
             options = webdriver.ChromeOptions()
             options.add_argument("--start-maximized")
@@ -45,11 +56,14 @@ def setup(request):
         logger.critical(f"Failed to instantiate WebDriver object instance: {e}")
         raise e
 
+    # Bind driver and logger instances to the requesting test class
     request.cls.driver = driver
     request.cls.logger = logger
 
+    # Yield control back to the test suite execution
     yield driver
 
+    # Teardown: Ensure the browser session closes cleanly after all class tests finish
     if driver:
         logger.info("Closing down operational WebDriver instance session context gracefully.")
         driver.quit()
@@ -57,10 +71,14 @@ def setup(request):
 
 @pytest.hookimpl(tryfirst=True, hookwrapper=True)
 def pytest_runtest_makereport(item, call):
-    """Listens into execution context to capture automated failure screenshots."""
+    """
+    Pytest hook that intercepts test execution results and captures a timestamped
+    screenshot automatically whenever a test call phase fails.
+    """
     outcome = yield
     rep = outcome.get_result()
 
+    # Check if the failure occurred during the actual test execution ('call' phase)
     if rep.when == "call" and rep.failed:
         driver = getattr(item.cls, "driver", None)
         if driver:
@@ -72,6 +90,8 @@ def pytest_runtest_makereport(item, call):
             logger.error(f"Test Step Failed! Diagnostic snapshot persisted at tracking path: {file_name}")
 
 
+
+
 import logging
 from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
@@ -79,23 +99,31 @@ from selenium.common.exceptions import TimeoutException, NoSuchElementException
 
 
 class BasePage:
+    """
+    Parent class for all Page Objects. Wraps common Selenium WebDriver interactions
+    with explicit waits, logging, and standardized exception handling.
+    """
 
     def __init__(self, driver):
         self.driver = driver
-        self.wait = WebDriverWait(driver, 10)
+        self.wait = WebDriverWait(driver, 10)  # Default 10-second explicit wait
         self.logger = logging.getLogger("GUVI_Automation.Page")
 
     def open_url(self, url):
+        """Navigates the browser to the specified URL."""
         self.logger.info(f"Navigating target session endpoint path to: {url}")
         self.driver.get(url)
 
     def get_title(self):
+        """Returns the current page title."""
         return self.driver.title
 
     def get_current_url(self):
+        """Returns the active browser URL."""
         return self.driver.current_url
 
     def find_element(self, locator):
+        """Waits until an element is visible in the DOM and returns it."""
         try:
             return self.wait.until(EC.visibility_of_element_located(locator))
         except TimeoutException:
@@ -103,6 +131,7 @@ class BasePage:
             raise NoSuchElementException(f"Target element definition missing via: {locator}")
 
     def click_element(self, locator):
+        """Waits until an element is clickable and performs a click action."""
         try:
             element = self.wait.until(EC.element_to_be_clickable(locator))
             element.click()
@@ -111,15 +140,19 @@ class BasePage:
             raise
 
     def enter_text(self, locator, text):
+        """Clears an input field and types the provided text string."""
         element = self.find_element(locator)
         element.clear()
         element.send_keys(text)
 
     def is_element_displayed(self, locator):
+        """Safely checks if an element becomes visible within the wait period; returns a boolean."""
         try:
             return self.wait.until(EC.visibility_of_element_located(locator)).is_displayed()
         except TimeoutException:
             return False
+
+
 
 
 from selenium.webdriver.common.by import By
@@ -127,9 +160,9 @@ from pages.base_page import BasePage
 
 
 class HomePage(BasePage):
-    """Container tracking interaction handlers mapping the top-level main landing interface."""
+    """Page Object representing the main GUVI landing page (https://www.guvi.in)."""
 
-    # Locators
+    # Element Locators
     LOGIN_BUTTON = (By.XPATH, "//a[contains(text(),'Login') or @href='/login']")
     SIGN_UP_BUTTON = (By.XPATH, "//a[contains(text(),'Sign up') or @href='/register']")
     MENU_COURSES = (By.XPATH, "//a[contains(text(),'Courses')]")
@@ -142,21 +175,27 @@ class HomePage(BasePage):
         self.url = "https://www.guvi.in"
 
     def navigate_home(self):
+        """Opens the GUVI homepage."""
         self.open_url(self.url)
 
     def click_login(self):
+        """Clicks the Login button in the header."""
         self.click_element(self.LOGIN_BUTTON)
 
     def click_sign_up(self):
+        """Clicks the Sign-Up button in the header."""
         self.click_element(self.SIGN_UP_BUTTON)
 
     def verify_navigation_menus(self):
+        """Checks that Courses, LIVE Classes, and Practice menu items are all visible."""
         return (self.is_element_displayed(self.MENU_COURSES) and
                 self.is_element_displayed(self.MENU_LIVE_CLASSES) and
                 self.is_element_displayed(self.MENU_PRACTICE))
 
     def is_dobby_assistant_visible(self):
+        """Checks whether the Dobby chatbot widget is displayed on the page."""
         return self.is_element_displayed(self.DOBBY_ASSISTANT)
+
 
 
 from selenium.webdriver.common.by import By
@@ -164,7 +203,9 @@ from pages.base_page import BasePage
 
 
 class LoginPage(BasePage):
+    """Page Object representing the GUVI authentication and user session controls."""
 
+    # Element Locators
     EMAIL_INPUT = (By.ID, "login_email")
     PASSWORD_INPUT = (By.ID, "login_password")
     SUBMIT_LOGIN = (By.ID, "login_button")
@@ -172,41 +213,51 @@ class LoginPage(BasePage):
     LOGOUT_BUTTON = (By.XPATH, "//button[contains(text(),'Logout')]")
 
     def login_user(self, email, password):
+        """Enters email and password credentials and submits the login form."""
         self.enter_text(self.EMAIL_INPUT, email)
         self.enter_text(self.PASSWORD_INPUT, password)
         self.click_element(self.SUBMIT_LOGIN)
 
     def is_error_displayed(self):
+        """Returns True if an authentication error alert banner is visible."""
         return self.is_element_displayed(self.ERROR_BANNER)
 
     def trigger_logout(self):
+        """Clicks the Logout button to end the active user session."""
         self.click_element(self.LOGOUT_BUTTON)
+
 
 
 import pytest
 from pages.home_page import HomePage
 from pages.login_page import LoginPage
 
+
 @pytest.mark.usefixtures("setup")
 class TestGuviSuite:
+    """End-to-end automated test suite validating core GUVI UI flows."""
 
     @pytest.fixture(autouse=True)
     def initialize_pages(self):
+        """Instantiates fresh Page Object instances before each test method runs."""
         self.home_page = HomePage(self.driver)
         self.login_page = LoginPage(self.driver)
 
     def test_case_01_url_validation(self):
+        """TC-01: Verify that navigating to https://www.guvi.in loads the expected domain."""
         self.logger.info("Executing Test Case 1: Validating URL routing lifecycle.")
         self.home_page.navigate_home()
         assert "guvi.in" in self.home_page.get_current_url(), "Failed to direct correctly to domain root location."
 
     def test_case_02_title_validation(self):
+        """TC-02: Verify that the homepage browser title matches the expected string."""
         self.logger.info("Executing Test Case 2: Matching active application title structure.")
         self.home_page.navigate_home()
         expected = "GUVI | Learn to code in your native language"
         assert expected in self.home_page.get_title(), f"Title mismatched metadata profile: {self.home_page.get_title()}"
 
     def test_case_03_login_clickability(self):
+        """TC-03: Verify Login button visibility, clickability, and redirection to the login route."""
         self.logger.info("Executing Test Case 3: Evaluating interactive state visibility of Login entry hooks.")
         self.home_page.navigate_home()
         assert self.home_page.is_element_displayed(self.home_page.LOGIN_BUTTON), "Login hook point targets missing from viewport layout."
@@ -214,6 +265,7 @@ class TestGuviSuite:
         assert "login" in self.home_page.get_current_url().lower(), "Did not redirect to the secure authentication endpoint."
 
     def test_case_04_signup_clickability(self):
+        """TC-04: Verify Sign-Up button visibility, clickability, and redirection to registration."""
         self.logger.info("Executing Test Case 4: Evaluating interactive state visibility of Registration entry hooks.")
         self.home_page.navigate_home()
         assert self.home_page.is_element_displayed(self.home_page.SIGN_UP_BUTTON), "Sign-up target endpoint element omitted from header nodes."
@@ -221,12 +273,14 @@ class TestGuviSuite:
         assert "register" in self.home_page.get_current_url().lower(), "Target validation address redirection fault."
 
     def test_case_05_signup_navigation_validation(self):
+        """TC-05: Verify clicking Sign-Up navigates strictly to https://www.guvi.in/register/."""
         self.logger.info("Executing Test Case 5: Asserting strict target tracking layout matches via Sign-up redirection.")
         self.home_page.navigate_home()
         self.home_page.click_sign_up()
         assert self.home_page.get_current_url() == "https://www.guvi.in/register/", "Redirection routing mismatched literal static path configurations."
 
     def test_case_06_login_valid_credentials(self):
+        """TC-06: Verify login with valid credentials redirects the user to the dashboard."""
         self.logger.info("Executing Test Case 6: Confirming identity state mapping with a standard system test profile.")
         self.home_page.navigate_home()
         self.home_page.click_login()
@@ -234,6 +288,7 @@ class TestGuviSuite:
         assert "dashboard" in self.home_page.get_current_url().lower(), "Redirection into the authorized profile environment timed out or dropped."
 
     def test_case_07_login_invalid_credentials(self):
+        """TC-07: Verify login with invalid credentials displays an error banner."""
         self.logger.info("Executing Test Case 7: Confirming failure path error responses to incorrect credentials.")
         self.home_page.navigate_home()
         self.home_page.click_login()
@@ -241,23 +296,23 @@ class TestGuviSuite:
         assert self.login_page.is_error_displayed(), "Expected notification error banners missed tracking display layer targets."
 
     def test_case_08_homepage_menus_visibility(self):
+        """TC-08: Verify key navigation menu items (Courses, LIVE Classes, Practice) are visible."""
         self.logger.info("Executing Test Case 8: Confirming structure nodes mapping for navigational headers.")
         self.home_page.navigate_home()
         assert self.home_page.verify_navigation_menus(), "Navigational components ('Courses', 'LIVE Classes', 'Practice') missing from page structure."
 
     def test_case_09_dobby_assistant_presence(self):
+        """TC-09: Verify the Dobby Assistant chatbot widget is visible on the homepage."""
         self.logger.info("Executing Test Case 9: Identifying digital help desk virtual agent layer context structures.")
         self.home_page.navigate_home()
         assert self.home_page.is_dobby_assistant_visible(), "Dobby Assistant help-desk integration wrapper missing from document body."
 
     def test_case_10_logout_functionality(self):
+        """TC-10: Verify logging out terminates the session and redirects to login or home."""
         self.logger.info("Executing Test Case 10: Terminating dynamic identity session instances.")
         self.home_page.navigate_home()
         self.home_page.click_login()
         self.login_page.login_user("automated_suite_account@example.com", "AccessKeyAuthPass123!")
         self.login_page.trigger_logout()
         assert "login" in self.home_page.get_current_url().lower() or self.home_page.get_current_url() == "https://www.guvi.in/", "System context remained tracking an authorized user profile state."
-
-
-
 
